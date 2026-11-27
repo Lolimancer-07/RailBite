@@ -1,11 +1,6 @@
 package com.railbite.customer.ui.tracking
 
-import android.content.ContentValues
-import android.content.Context
-import android.graphics.Paint
-import android.graphics.pdf.PdfDocument
-import android.net.Uri
-import android.provider.MediaStore
+import android.content.Intent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -88,6 +83,7 @@ import com.railbite.core.mesh.TransportMode
 import com.railbite.core.model.ChatPresets
 import com.railbite.core.model.OrderMessage
 import com.railbite.core.ui.LoadingSkeleton
+import com.railbite.core.util.BillReceiptBuilder
 import com.railbite.core.util.Money
 import com.railbite.core.util.Statuses
 import com.railbite.core.util.Upi
@@ -130,6 +126,7 @@ fun TrackingScreen(
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    var downloadingBill by remember { mutableStateOf(false) }
     LaunchedEffect(state.error) {
         state.error?.let {
             snackbar.showSnackbar(it)
@@ -323,15 +320,43 @@ fun TrackingScreen(
                     )
                 }
 
-                if (state.status == Statuses.DELIVERED && !state.relayed) {
-                    BillCard(
-                        order = state.order,
-                        onDownloadPdf = { deliveredOrder ->
+                if (state.status == Statuses.DELIVERED) {
+                    val billOrder = state.order ?: buildRelayBillOrder(orderId, state)
+                    val receipt = BillReceiptBuilder.fromOrder(
+                        order = billOrder,
+                        fallbackTrainNumber = state.trainNumber.orEmpty(),
+                    )
+                    ThermalBillCard(
+                        receipt = receipt,
+                        downloading = downloadingBill,
+                        onDownloadPdf = {
+                            if (downloadingBill) return@ThermalBillCard
+                            downloadingBill = true
                             scope.launch {
-                                val uri = withContext(Dispatchers.IO) { generateBillPdf(context, deliveredOrder) }
-                                if (uri != null) {
-                                    snackbar.showSnackbar("Bill saved to your downloads")
-                                }
+                                val result = BillPdfExporter.saveReceiptPdf(context, receipt)
+                                downloadingBill = false
+                                result.fold(
+                                    onSuccess = { exported ->
+                                        val action = snackbar.showSnackbar(
+                                            message = "Saved ${exported.fileName} to Downloads",
+                                            actionLabel = "Open",
+                                            withDismissAction = true,
+                                        )
+                                        if (action == SnackbarResult.ActionPerformed) {
+                                            val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+                                                setDataAndType(exported.uri, "application/pdf")
+                                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                            }
+                                            runCatching { context.startActivity(viewIntent) }
+                                                .onFailure {
+                                                    snackbar.showSnackbar("Saved in Downloads folder (no PDF app installed)")
+                                                }
+                                        }
+                                    },
+                                    onFailure = { err ->
+                                        snackbar.showSnackbar("Could not download bill: ${err.message ?: "storage error"}")
+                                    },
+                                )
                             }
                         },
                     )
@@ -786,188 +811,36 @@ private fun ItemsCard(order: com.railbite.core.model.Order?) {
     }
 }
 
-@Composable
-private fun BillCard(
-    order: com.railbite.core.model.Order?,
-    onDownloadPdf: (com.railbite.core.model.Order?) -> Unit = {},
-) {
-    Card(
-        shape = RoundedCornerShape(RailBiteRadii.Card),
-        colors = CardDefaults.cardColors(containerColor = RailBitePalette.SurfaceCard),
-        border = RailBiteCardBorder,
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("Receipt & Bill", style = MaterialTheme.typography.titleMedium, color = RailBitePalette.TextPrimary)
-                Text(
-                    text = "#${order?.id?.take(8)?.uppercase() ?: ""}",
-                    style = RailBiteNumericType.MetaMono,
-                    color = RailBitePalette.TextSecondary,
-                )
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(
-                    text = "PNR ${order?.pnr ?: "—"}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = RailBitePalette.TextSecondary,
-                )
-                Text(
-                    text = "Seat ${order?.coach ?: "—"} • Berth ${order?.berth ?: "—"}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = RailBitePalette.TextSecondary,
-                )
-            }
-            order?.let {
-                Text(
-                    text = "Placed ${formatBillTime(it.createdAt)}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = RailBitePalette.TextSecondary,
-                )
-            }
-
-            HorizontalDivider(thickness = 1.dp, color = RailBitePalette.BorderSubtle)
-
-            val billItems = order?.items.orEmpty()
-            if (billItems.isEmpty()) {
-                Text(
-                    text = "Items load when the server is reachable.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = RailBitePalette.TextSecondary,
-                )
-            }
-            billItems.forEach { item ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = "${item.qty} × ${item.name ?: item.itemId.take(8)}",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = RailBitePalette.TextPrimary,
-                        modifier = Modifier.weight(1f, fill = false),
-                        maxLines = 1,
-                    )
-                    Text(
-                        text = Money.rupees(item.unitPricePaise * item.qty),
-                        style = RailBiteNumericType.PriceMedium,
-                        color = RailBitePalette.TextPrimary,
-                    )
-                }
-            }
-
-            HorizontalDivider(thickness = 1.dp, color = RailBitePalette.BorderSubtle)
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("Total (${if (order?.paymentMode == "UPI_QUEUED") "UPI" else "COD"})", style = MaterialTheme.typography.titleSmall, color = RailBitePalette.TextPrimary)
-                Text(
-                    text = Money.rupees(order?.totalPaise ?: 0),
-                    style = RailBiteNumericType.PriceLarge,
-                    color = RailBitePalette.CyanPrimary,
-                )
-            }
-
-            Spacer(Modifier.height(4.dp))
-
-            OutlinedButton(
-                onClick = { order?.let(onDownloadPdf) },
-                shape = RoundedCornerShape(RailBiteRadii.Button),
-                border = RailBiteCardBorder,
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = RailBitePalette.TextPrimary),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = RailBiteMetrics.TouchTargetMin),
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Download,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                )
-                Spacer(Modifier.size(8.dp))
-                Text("Download PDF Bill", style = MaterialTheme.typography.labelLarge)
-            }
-        }
-    }
+private fun buildRelayBillOrder(
+    orderId: String,
+    state: TrackingUiState,
+): com.railbite.core.model.Order {
+    val nowIso = state.relayCreatedAt ?: java.time.Instant.now().toString()
+    return com.railbite.core.model.Order(
+        id = orderId,
+        trainNumber = state.trainNumber.orEmpty(),
+        pnr = state.relayPnr.orEmpty(),
+        coach = state.relayCoach.orEmpty(),
+        berth = state.relayBerth ?: 0,
+        diners = 1,
+        track = "READY",
+        status = state.status,
+        paymentMode = "COD",
+        totalPaise = state.relayTotalPaise,
+        source = "RELAY",
+        verified = 1,
+        createdAt = nowIso,
+        updatedAt = nowIso,
+        items = state.relayItems.map {
+            com.railbite.core.model.OrderItem(
+                itemId = it.itemId,
+                qty = it.qty,
+                unitPricePaise = it.unitPricePaise,
+                name = it.name,
+            )
+        },
+    )
 }
-
-private suspend fun generateBillPdf(context: Context, order: com.railbite.core.model.Order?): Uri? =
-    withContext(Dispatchers.IO) {
-        runCatching {
-            val document = PdfDocument()
-            val pageInfo = PdfDocument.PageInfo.Builder(595, 842, 1).create()
-            val page = document.startPage(pageInfo)
-            val canvas = page.canvas
-            val pageHeight = 842
-            val titlePaint = Paint().apply { textSize = 18f }
-            val bodyPaint = Paint().apply { textSize = 12f }
-
-            canvas.save()
-            var y = pageHeight - 60f
-            canvas.drawText("RailBite Bill", 40f, y, titlePaint)
-            y -= 40
-            order?.let {
-                canvas.drawText("Order #${it.id.take(8)}", 40f, y, bodyPaint)
-                y -= 20
-                canvas.drawText("PNR ${it.pnr}", 40f, y, bodyPaint)
-                y -= 20
-                canvas.drawText("Seat ${it.coach} · Berth ${it.berth}", 40f, y, bodyPaint)
-                y -= 20
-                canvas.drawText("Placed ${formatBillTime(it.createdAt)}", 40f, y, bodyPaint)
-                y -= 30
-                it.items.orEmpty().forEach { item ->
-                    canvas.drawText(
-                        "${item.qty} × ${item.name ?: item.itemId.take(8)} — ${Money.rupees(item.unitPricePaise * item.qty)}",
-                        40f,
-                        y,
-                        bodyPaint,
-                    )
-                    y -= 18
-                }
-                y -= 10
-                canvas.drawText("Total: ${Money.rupees(it.totalPaise)}", 40f, y, titlePaint)
-                y -= 30
-                canvas.drawText("Payment: ${if (it.paymentMode == "UPI_QUEUED") "UPI" else "COD"}", 40f, y, bodyPaint)
-            }
-            canvas.restore()
-            document.finishPage(page)
-
-            val out = java.io.ByteArrayOutputStream()
-            document.writeTo(out)
-            document.close()
-            val bytes = out.toByteArray()
-
-            val uri = context.contentResolver.insert(
-                MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),
-                ContentValues().apply {
-                    put(MediaStore.Images.Media.DISPLAY_NAME, "railbite-bill-${order?.id?.take(8) ?: "order"}.pdf")
-                    put(MediaStore.Images.Media.MIME_TYPE, "application/pdf")
-                },
-            ) ?: return@withContext null
-            context.contentResolver.openOutputStream(uri)?.use { it.write(bytes) } ?: return@withContext null
-            uri
-        }.getOrNull()
-    }
-
-private fun formatBillTime(iso: String): String = runCatching {
-    java.time.Instant.parse(iso)
-        .atZone(java.time.ZoneId.systemDefault())
-        .format(java.time.format.DateTimeFormatter.ofPattern("dd MMM yyyy, HH:mm"))
-}.getOrDefault(iso)
 
 @Composable
 private fun MessagePickerButton(
