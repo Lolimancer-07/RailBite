@@ -384,6 +384,15 @@ export class OrderService {
       etaMin: metadata?.etaMin,
     });
 
+    if (
+      order.track === Track.COOK &&
+      (toStatus === OrderStatus.ASSIGNED ||
+        toStatus === OrderStatus.CANCELLED ||
+        toStatus === OrderStatus.EXPIRED)
+    ) {
+      await this.publishKitchenQueue(order.trainNumber);
+    }
+
     const updated = await this.orderRepo.findById(orderId);
     if (!updated) throw new Error(`Order disappeared during transition: ${orderId}`);
     return updated;
@@ -593,15 +602,15 @@ export class OrderService {
     return order;
   }
 
-  async publishKitchenQueue(trainNumber: string = "12345"): Promise<void> {
-    const kitchenOrders = (await this.orderRepo.listKitchenOrders()).filter(
-      (ko) => (ko.trainNumber || "12345") === trainNumber,
-    );
-    const formatted = await Promise.all(
+  async getKitchenQueue(trainNumber: string = "12345") {
+    const normalizedTrain = normalizeTrainNumber(trainNumber || "12345");
+    const kitchenOrders = await this.orderRepo.listKitchenOrders(normalizedTrain);
+    return Promise.all(
       kitchenOrders.map(async (ko) => {
         const fullOrder = await this.orderRepo.findById(ko.orderId);
         return {
           orderId: ko.orderId,
+          trainNumber: normalizedTrain,
           coach: ko.coach,
           berth: ko.berth,
           status: ko.status,
@@ -616,7 +625,16 @@ export class OrderService {
         };
       }),
     );
+  }
 
-    await this.publisher.publishKitchenQueue(trainNumber, formatted);
+  async getTrainOrdersForKitchen(trainNumber: string = "12345") {
+    const normalizedTrain = normalizeTrainNumber(trainNumber || "12345");
+    return this.orderRepo.listOrdersByTrain(normalizedTrain, 50);
+  }
+
+  async publishKitchenQueue(trainNumber: string = "12345"): Promise<void> {
+    const normalizedTrain = normalizeTrainNumber(trainNumber || "12345");
+    const formatted = await this.getKitchenQueue(normalizedTrain);
+    await this.publisher.publishKitchenQueue(normalizedTrain, formatted);
   }
 }

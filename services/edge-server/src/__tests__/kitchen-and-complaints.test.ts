@@ -279,4 +279,182 @@ describe("Phase 6 (Kitchen & Cash) and Phase 7 (Complaints) End-to-End", () => {
     expect(rejectedRes.statusCode).toBe(429);
     expect(JSON.parse(rejectedRes.body).error).toContain("Rate limit exceeded");
   });
+
+  it("serves GET /kitchen/queue, GET /kitchen/orders, train-filtered complaints, and updates complaint status", async () => {
+    const cookOrderId = crypto.randomUUID();
+    const readyOrderId = crypto.randomUUID();
+    const otherTrainOrderId = crypto.randomUUID();
+    const chaiId = "10000000-0000-0000-0000-000000000001";
+    const thaliId = "10000000-0000-0000-0000-000000000007";
+
+    db.prepare(
+      "UPDATE menu_items SET track = 'COOK', prep_minutes = 12, mrp_paise = 8000, name = 'Standard Veg Thali' WHERE id = ?",
+    ).run(thaliId);
+
+    // Order on custom train 777 (COOK) + instant READY on 777 + order on 12423
+    await app.inject({
+      method: "POST",
+      url: "/orders",
+      payload: {
+        id: cookOrderId,
+        trainNumber: "777",
+        pnr: "8492000001",
+        coach: "B1",
+        berth: 1,
+        diners: 1,
+        paymentMode: "COD",
+        items: [{ itemId: thaliId, qty: 1 }],
+        createdAt: new Date().toISOString(),
+        source: "WIFI",
+      },
+    });
+    await app.inject({
+      method: "POST",
+      url: "/orders",
+      payload: {
+        id: readyOrderId,
+        trainNumber: "777",
+        pnr: "8492000002",
+        coach: "B2",
+        berth: 3,
+        diners: 1,
+        paymentMode: "UPI_QUEUED",
+        items: [{ itemId: chaiId, qty: 2 }],
+        createdAt: new Date().toISOString(),
+        source: "WIFI",
+      },
+    });
+    await app.inject({
+      method: "POST",
+      url: "/orders",
+      payload: {
+        id: otherTrainOrderId,
+        trainNumber: "12423",
+        pnr: "8492000061",
+        coach: "S1",
+        berth: 4,
+        diners: 1,
+        paymentMode: "COD",
+        items: [{ itemId: chaiId, qty: 1 }],
+        createdAt: new Date().toISOString(),
+        source: "WIFI",
+      },
+    });
+
+    const queueRes = await app.inject({ method: "GET", url: "/kitchen/queue?trainNumber=%20777%20" });
+    expect(queueRes.statusCode).toBe(200);
+    const queue = JSON.parse(queueRes.body);
+    expect(queue).toHaveLength(1);
+    expect(queue[0].orderId).toBe(cookOrderId);
+    expect(queue[0].trainNumber).toBe("777");
+
+    const ordersRes = await app.inject({ method: "GET", url: "/kitchen/orders?trainNumber=777" });
+    expect(ordersRes.statusCode).toBe(200);
+    const ordersBody = JSON.parse(ordersRes.body);
+    expect(ordersBody.trainNumber).toBe("777");
+    const ids777 = ordersBody.orders.map((o: any) => o.id);
+    expect(ids777).toContain(cookOrderId);
+    expect(ids777).toContain(readyOrderId);
+    expect(ids777).not.toContain(otherTrainOrderId);
+
+    // Tier-1 complaints emit complaints/new MQTT message and filter by trainNumber
+    const complaintsMqtt: any[] = [];
+    publisher.on("published", (event) => {
+      if (event.topic === "rb/train/777/complaints/new") {
+        complaintsMqtt.push(event.payload);
+      }
+    });
+
+    const compId = crypto.randomUUID();
+    const compRes = await app.inject({
+      method: "POST",
+      url: "/complaints",
+      payload: {
+        id: compId,
+        orderId: readyOrderId,
+        type: "COLD_FOOD",
+        text: "Need hot tea",
+        createdAt: new Date().toISOString(),
+      },
+    });
+    expect(compRes.statusCode).toBe(201);
+    expect(complaintsMqtt).toHaveLength(1);
+    expect(complaintsMqtt[0].coach).toBe("B2");
+
+    const comp777 = JSON.parse(
+      (await app.inject({ method: "GET", url: "/complaints?trainNumber=777" })).body,
+    );
+    expect(comp777).toHaveLength(1);
+    expect(comp777[0].id).toBe(compId);
+
+    const comp12423 = JSON.parse(
+      (await app.inject({ method: "GET", url: "/complaints?trainNumber=12423" })).body,
+    );
+    expect(comp12423).toHaveLength(0);
+
+    const resolveRes = await app.inject({
+      method: "POST",
+      url: `/complaints/${compId}/status`,
+      payload: { status: "RESOLVED" },
+    });
+    expect(resolveRes.statusCode).toBe(200);
+    expect(JSON.parse(resolveRes.body).status).toBe("RESOLVED");
+
+    const afterResolve = JSON.parse(
+      (await app.inject({ method: "GET", url: "/complaints?trainNumber=777" })).body,
+    );
+    expect(afterResolve).toHaveLength(0);
+  });
+
+  it("enforces JWT on /kitchen/queue & /kitchen/orders while letting k1 cook sign in and allowing static /kitchen/ UI", async () => {
+    const secureObj = await createApp({ db, publisher }, { authRequired: true });
+    await secureObj.app.ready();
+
+    try {
+      const unauthQueue = await secureObj.app.inject({ method: "GET", url: "/kitchen/queue" });
+      expect(unauthQueue.statusCode).toBe(401);
+
+      const unauthOrders = await secureObj.app.inject({ method: "GET", url: "/kitchen/orders" });
+      expect(unauthOrders.statusCode).toBe(401);
+
+      const staticUi = await secureObj.app.inject({ method: "GET", url: "/kitchen/" });
+      expect(staticUi.statusCode).not.toBe(401);
+
+      // Cook k1 logs in with railbite123
+      const loginRes = await secureObj.app.inject({
+        method: "POST",
+        url: "/staff/login",
+        payload: { staffId: "k1", password: "railbite123", trainNumber: "999" },
+      });
+      expect(loginRes.statusCode).toBe(200);
+      const loginBody = JSON.parse(loginRes.body);
+      expect(loginBody.role).toBe("COOK");
+      expect(loginBody.trainNumber).toBe("999");
+
+      const authQueue = await secureObj.app.inject({
+        method: "GET",
+        url: "/kitchen/queue?trainNumber=999",
+        headers: { authorization: `Bearer ${loginBody.accessToken}` },
+      });
+      expect(authQueue.statusCode).toBe(200);
+      expect(JSON.parse(authQueue.body)).toEqual([]);
+
+      // Kitchen MQTT ACL permits queue, complaints/new, orders/new, orders/*/status
+      const subAllowed = (topic: string) =>
+        new Promise<boolean>((resolve) => {
+          broker.aedes.authorizeSubscribe(
+            { id: "k-tablet-test" } as any,
+            { topic, qos: 1 },
+            (err, sub) => resolve(!err && Boolean(sub)),
+          );
+        });
+      expect(await subAllowed("rb/train/999/kitchen/queue")).toBe(true);
+      expect(await subAllowed("rb/train/999/complaints/new")).toBe(true);
+      expect(await subAllowed("rb/train/999/orders/new")).toBe(true);
+      expect(await subAllowed("rb/train/999/orders/abc/status")).toBe(true);
+      expect(await subAllowed("rb/train/999/captain/c1/alerts")).toBe(false);
+    } finally {
+      await secureObj.app.close();
+    }
+  });
 });

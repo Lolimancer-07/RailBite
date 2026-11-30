@@ -3,126 +3,150 @@ import type { MqttKitchenQueueItem } from "@railbite/shared";
 
 interface BoardProps {
   orders: MqttKitchenQueueItem[];
+  liveTrainOrderCount: number;
+  trainNumber: string;
   onStart: (orderId: string) => void;
   onReady: (orderId: string) => void;
+  onOpenLiveOrders: () => void;
 }
 
-export function Board({ orders, onStart, onReady }: BoardProps) {
+export function Board({
+  orders,
+  liveTrainOrderCount,
+  trainNumber,
+  onStart,
+  onReady,
+  onOpenLiveOrders,
+}: BoardProps) {
   const newOrders = orders.filter((o) => o.status === "PLACED");
   const cookingOrders = orders.filter((o) => o.status === "COOKING");
   const readyOrders = orders.filter((o) => o.status === "READY");
 
   return (
-    <div style={styles.board}>
-      {/* Column 1: New Orders */}
-      <div style={styles.column}>
-        <div style={{ ...styles.columnHeader, backgroundColor: "#1e3a8a" }}>
-          <h2>NEW ORDERS ({newOrders.length})</h2>
-          <span style={styles.headerSub}>Tap to start cooking</span>
+    <div style={styles.wrapper}>
+      {orders.length === 0 && liveTrainOrderCount > 0 && (
+        <div style={styles.infoBanner}>
+          <span>
+            No pending COOK-track meals on Train <strong>{trainNumber}</strong>, but{" "}
+            <strong>{liveTrainOrderCount}</strong> instant pantry order(s) exist on this server.
+          </span>
+          <button style={styles.bannerBtn} onClick={onOpenLiveOrders}>
+            View Live Train Orders →
+          </button>
         </div>
-        <div style={styles.cardList}>
-          {newOrders.map((order) => (
-            <div key={order.orderId} style={styles.card}>
-              <div style={styles.cardTop}>
-                <span style={styles.coachBadge}>COACH {order.coach}</span>
-                <span style={styles.berthText}>Berth {order.berth}</span>
-              </div>
-              <div style={styles.itemsList}>
-                {order.items.map((it, idx) => (
-                  <div key={idx} style={styles.itemRow}>
-                    <span style={styles.itemName}>{it.name}</span>
-                    <span style={styles.itemQty}>× {it.qty}</span>
-                  </div>
-                ))}
-              </div>
-              <div style={styles.cardFooter}>
-                <span style={styles.pnrText}>PNR: {order.pnr}</span>
-                <button
-                  style={styles.startBtn}
-                  onClick={() => onStart(order.orderId)}
-                >
-                  ▶ START COOKING
-                </button>
-              </div>
-            </div>
-          ))}
-          {newOrders.length === 0 && (
-            <div style={styles.emptyCol}>No new meal orders</div>
-          )}
-        </div>
-      </div>
+      )}
 
-      {/* Column 2: Cooking */}
-      <div style={styles.column}>
-        <div style={{ ...styles.columnHeader, backgroundColor: "#d97706" }}>
-          <h2>COOKING ({cookingOrders.length})</h2>
-          <span style={styles.headerSub}>On the stove</span>
+      <div style={styles.board}>
+        {/* Column 1: New Orders */}
+        <div style={styles.column}>
+          <div style={{ ...styles.columnHeader, backgroundColor: "#1e3a8a" }}>
+            <h2 style={styles.colTitle}>NEW ORDERS ({newOrders.length})</h2>
+            <span style={styles.headerSub}>Tap to start cooking</span>
+          </div>
+          <div style={styles.cardList}>
+            {newOrders.map((order) => (
+              <div key={order.orderId} style={styles.card}>
+                <div style={styles.cardTop}>
+                  <span style={styles.coachBadge}>COACH {order.coach}</span>
+                  <span style={styles.berthText}>Berth {order.berth}</span>
+                </div>
+                <div style={styles.itemsList}>
+                  {order.items.map((it, idx) => (
+                    <div key={idx} style={styles.itemRow}>
+                      <span style={styles.itemName}>{it.name}</span>
+                      <span style={styles.itemQty}>× {it.qty}</span>
+                    </div>
+                  ))}
+                </div>
+                <div style={styles.cardFooter}>
+                  <span style={styles.pnrText}>PNR: {order.pnr}</span>
+                  <button
+                    style={styles.startBtn}
+                    onClick={() => onStart(order.orderId)}
+                  >
+                    ▶ START COOKING
+                  </button>
+                </div>
+              </div>
+            ))}
+            {newOrders.length === 0 && (
+              <div style={styles.emptyCol}>No new meal orders</div>
+            )}
+          </div>
         </div>
-        <div style={styles.cardList}>
-          {cookingOrders.map((order) => (
-            <div key={order.orderId} style={{ ...styles.card, borderColor: "#f59e0b" }}>
-              <div style={styles.cardTop}>
-                <span style={{ ...styles.coachBadge, backgroundColor: "#fef3c7", color: "#92400e" }}>
-                  COACH {order.coach}
-                </span>
-                <span style={styles.berthText}>Berth {order.berth}</span>
-              </div>
-              <div style={styles.itemsList}>
-                {order.items.map((it, idx) => (
-                  <div key={idx} style={styles.itemRow}>
-                    <span style={styles.itemName}>{it.name}</span>
-                    <span style={styles.itemQty}>× {it.qty}</span>
-                  </div>
-                ))}
-              </div>
-              <div style={styles.cardFooter}>
-                <span style={styles.flameIcon}>🔥 Preparing</span>
-                <button
-                  style={styles.readyBtn}
-                  onClick={() => onReady(order.orderId)}
-                >
-                  ✓ MARK READY
-                </button>
-              </div>
-            </div>
-          ))}
-          {cookingOrders.length === 0 && (
-            <div style={styles.emptyCol}>Nothing currently cooking</div>
-          )}
-        </div>
-      </div>
 
-      {/* Column 3: Ready */}
-      <div style={styles.column}>
-        <div style={{ ...styles.columnHeader, backgroundColor: "#15803d" }}>
-          <h2>READY ({readyOrders.length})</h2>
-          <span style={styles.headerSub}>Awaiting Captain Dispatch</span>
+        {/* Column 2: Cooking */}
+        <div style={styles.column}>
+          <div style={{ ...styles.columnHeader, backgroundColor: "#d97706" }}>
+            <h2 style={styles.colTitle}>COOKING ({cookingOrders.length})</h2>
+            <span style={styles.headerSub}>On the stove</span>
+          </div>
+          <div style={styles.cardList}>
+            {cookingOrders.map((order) => (
+              <div key={order.orderId} style={{ ...styles.card, borderColor: "#f59e0b" }}>
+                <div style={styles.cardTop}>
+                  <span style={{ ...styles.coachBadge, backgroundColor: "#fef3c7", color: "#92400e" }}>
+                    COACH {order.coach}
+                  </span>
+                  <span style={styles.berthText}>Berth {order.berth}</span>
+                </div>
+                <div style={styles.itemsList}>
+                  {order.items.map((it, idx) => (
+                    <div key={idx} style={styles.itemRow}>
+                      <span style={styles.itemName}>{it.name}</span>
+                      <span style={styles.itemQty}>× {it.qty}</span>
+                    </div>
+                  ))}
+                </div>
+                <div style={styles.cardFooter}>
+                  <span style={styles.flameIcon}>🔥 Preparing</span>
+                  <button
+                    style={styles.readyBtn}
+                    onClick={() => onReady(order.orderId)}
+                  >
+                    ✓ MARK READY
+                  </button>
+                </div>
+              </div>
+            ))}
+            {cookingOrders.length === 0 && (
+              <div style={styles.emptyCol}>Nothing currently cooking</div>
+            )}
+          </div>
         </div>
-        <div style={styles.cardList}>
-          {readyOrders.map((order) => (
-            <div key={order.orderId} style={{ ...styles.card, borderColor: "#86efac" }}>
-              <div style={styles.cardTop}>
-                <span style={{ ...styles.coachBadge, backgroundColor: "#dcfce7", color: "#166534" }}>
-                  COACH {order.coach}
-                </span>
-                <span style={styles.berthText}>Berth {order.berth}</span>
+
+        {/* Column 3: Ready */}
+        <div style={styles.column}>
+          <div style={{ ...styles.columnHeader, backgroundColor: "#15803d" }}>
+            <h2 style={styles.colTitle}>READY ({readyOrders.length})</h2>
+            <span style={styles.headerSub}>Awaiting Picker Dispatch</span>
+          </div>
+          <div style={styles.cardList}>
+            {readyOrders.map((order) => (
+              <div key={order.orderId} style={{ ...styles.card, borderColor: "#86efac" }}>
+                <div style={styles.cardTop}>
+                  <span style={{ ...styles.coachBadge, backgroundColor: "#dcfce7", color: "#166534" }}>
+                    COACH {order.coach}
+                  </span>
+                  <span style={styles.berthText}>Berth {order.berth}</span>
+                </div>
+                <div style={styles.itemsList}>
+                  {order.items.map((it, idx) => (
+                    <div key={idx} style={styles.itemRow}>
+                      <span style={styles.itemName}>{it.name}</span>
+                      <span style={styles.itemQty}>× {it.qty}</span>
+                    </div>
+                  ))}
+                </div>
+                <div style={styles.cardFooter}>
+                  <span style={styles.dispatchedText}>✓ Cooked • Batching</span>
+                </div>
               </div>
-              <div style={styles.itemsList}>
-                {order.items.map((it, idx) => (
-                  <div key={idx} style={styles.itemRow}>
-                    <span style={styles.itemName}>{it.name}</span>
-                    <span style={styles.itemQty}>× {it.qty}</span>
-                  </div>
-                ))}
-              </div>
-              <div style={styles.cardFooter}>
-                <span style={styles.dispatchedText}>✓ Cooked • Batching</span>
-              </div>
-            </div>
-          ))}
-          {readyOrders.length === 0 && (
-            <div style={styles.emptyCol}>No trays waiting</div>
-          )}
+            ))}
+            {readyOrders.length === 0 && (
+              <div style={styles.emptyCol}>No trays waiting</div>
+            )}
+          </div>
         </div>
       </div>
     </div>
@@ -130,6 +154,36 @@ export function Board({ orders, onStart, onReady }: BoardProps) {
 }
 
 const styles: Record<string, React.CSSProperties> = {
+  wrapper: {
+    display: "flex",
+    flexDirection: "column",
+    flex: 1,
+    overflow: "hidden",
+  },
+  infoBanner: {
+    margin: "12px 16px 0 16px",
+    padding: "10px 14px",
+    backgroundColor: "#164e63",
+    border: "1px solid #0891b2",
+    borderRadius: "8px",
+    color: "#ecfeff",
+    display: "flex",
+    justifyContent: "space-between",
+    alignItems: "center",
+    gap: "12px",
+    fontSize: "13px",
+  },
+  bannerBtn: {
+    backgroundColor: "#0891b2",
+    color: "#ffffff",
+    border: "none",
+    padding: "7px 12px",
+    borderRadius: "6px",
+    fontWeight: "bold",
+    cursor: "pointer",
+    fontSize: "12px",
+    whiteSpace: "nowrap",
+  },
   board: {
     display: "flex",
     gap: "16px",
@@ -147,15 +201,20 @@ const styles: Record<string, React.CSSProperties> = {
     overflow: "hidden",
   },
   columnHeader: {
-    padding: "16px",
+    padding: "14px 16px",
     color: "#ffffff",
     display: "flex",
     justifyContent: "space-between",
     alignItems: "center",
   },
+  colTitle: {
+    margin: 0,
+    fontSize: "16px",
+    fontWeight: "bold",
+  },
   headerSub: {
     fontSize: "12px",
-    opacity: 0.8,
+    opacity: 0.85,
   },
   cardList: {
     padding: "14px",
@@ -190,6 +249,7 @@ const styles: Record<string, React.CSSProperties> = {
     fontSize: "16px",
     fontWeight: "bold",
     color: "#94a3b8",
+    fontVariantNumeric: "tabular-nums",
   },
   itemsList: {
     display: "flex",
@@ -208,6 +268,7 @@ const styles: Record<string, React.CSSProperties> = {
   itemQty: {
     fontWeight: "bold",
     color: "#38bdf8",
+    fontVariantNumeric: "tabular-nums",
   },
   cardFooter: {
     display: "flex",
@@ -219,9 +280,10 @@ const styles: Record<string, React.CSSProperties> = {
   pnrText: {
     fontSize: "12px",
     color: "#64748b",
+    fontVariantNumeric: "tabular-nums",
   },
   startBtn: {
-    backgroundColor: "#2563eb",
+    backgroundColor: "#0891b2",
     color: "#ffffff",
     border: "none",
     padding: "10px 16px",
@@ -258,4 +320,3 @@ const styles: Record<string, React.CSSProperties> = {
     fontStyle: "italic",
   },
 };
-

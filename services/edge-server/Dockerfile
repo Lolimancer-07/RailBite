@@ -16,14 +16,17 @@ WORKDIR /app
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
 COPY packages/shared/package.json packages/shared/
 COPY services/edge-server/package.json services/edge-server/
-RUN pnpm install --frozen-lockfile --filter @railbite/edge-server...
+COPY apps/kitchen-display/package.json apps/kitchen-display/
+RUN pnpm install --frozen-lockfile --filter @railbite/edge-server... --filter @railbite/kitchen-display...
 
 FROM deps AS build
 COPY tsconfig.base.json ./
 COPY packages/shared packages/shared
 COPY services/edge-server services/edge-server
+COPY apps/kitchen-display apps/kitchen-display
 RUN pnpm --filter @railbite/shared build \
-    && pnpm --filter @railbite/edge-server build
+    && pnpm --filter @railbite/edge-server build \
+    && pnpm --filter @railbite/kitchen-display build
 
 FROM node:22 AS runtime
 ENV NODE_ENV=production
@@ -33,6 +36,7 @@ WORKDIR /app/services/edge-server
 # as they do in the repo (root store + per-package links).
 COPY --from=build /app/node_modules /app/node_modules
 COPY --from=build /app/packages/shared /app/packages/shared
+COPY --from=build /app/apps/kitchen-display/dist /app/apps/kitchen-display/dist
 COPY --from=build /app/services/edge-server/node_modules ./node_modules
 COPY --from=build /app/services/edge-server/dist ./dist
 # tsc does not copy .sql files: ship migrations both where the loader looks first

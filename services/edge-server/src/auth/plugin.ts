@@ -13,9 +13,18 @@ const PUBLIC_EXACT = new Set(["/health", "/menu", "/staff/login", "/sms/ingest"]
 /** Within the public /auth/ namespace, these still require a bearer token. */
 const PROTECTED_EXACT = new Set(["/auth/me"]);
 
-function isPublic(pathname: string): boolean {
+function isPublic(pathname: string, method: string): boolean {
   if (PROTECTED_EXACT.has(pathname)) return false;
   if (PUBLIC_EXACT.has(pathname)) return true;
+  if (
+    method === "GET" &&
+    (pathname === "/kitchen" ||
+      pathname === "/kitchen/" ||
+      pathname === "/kitchen/index.html" ||
+      pathname.startsWith("/kitchen/assets/"))
+  ) {
+    return true;
+  }
   return PUBLIC_PREFIXES.some((prefix) => pathname.startsWith(prefix));
 }
 
@@ -36,7 +45,7 @@ export function registerAuthHook(
 
   app.addHook("onRequest", async (request: FastifyRequest, reply: FastifyReply) => {
     const pathname = (request.url || "").split("?")[0] || "";
-    if (request.method === "OPTIONS" || isPublic(pathname)) return;
+    if (request.method === "OPTIONS" || isPublic(pathname, request.method)) return;
 
     const token = bearerToken(request);
     if (!token) {

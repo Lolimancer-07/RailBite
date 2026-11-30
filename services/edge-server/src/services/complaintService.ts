@@ -99,6 +99,9 @@ export class ComplaintService {
     await this.publisher.publishComplaintStatus(order.trainNumber, complaint.id, {
       status: complaint.status,
     });
+    if (complaint.tier === 1) {
+      await this.publisher.publishComplaintNew(order.trainNumber, complaint);
+    }
     return complaint;
   }
 
@@ -106,7 +109,25 @@ export class ComplaintService {
     return this.complaintRepo.findById(id);
   }
 
-  async listActive(): Promise<Complaint[]> {
-    return this.complaintRepo.listActive();
+  async listActive(trainNumber?: string): Promise<Complaint[]> {
+    return this.complaintRepo.listActive(trainNumber);
+  }
+
+  async updateStatus(id: string, status: Complaint["status"]): Promise<Complaint> {
+    const existing = await this.complaintRepo.findById(id);
+    if (!existing) {
+      throw new Error(`Complaint not found: ${id}`);
+    }
+    await this.complaintRepo.updateStatus(id, status);
+    const updated = await this.complaintRepo.findById(id);
+    if (!updated) {
+      throw new Error(`Complaint disappeared after update: ${id}`);
+    }
+    if (updated.trainNumber) {
+      await this.publisher.publishComplaintStatus(updated.trainNumber, updated.id, {
+        status: updated.status,
+      });
+    }
+    return updated;
   }
 }

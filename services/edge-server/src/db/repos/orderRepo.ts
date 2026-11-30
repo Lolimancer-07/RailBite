@@ -408,12 +408,74 @@ export class OrderRepo {
     );
   }
 
-  async listKitchenOrders(): Promise<any[]> {
+  async listKitchenOrders(trainNumber?: string): Promise<any[]> {
+    const normalizedTrain = trainNumber ? normalizeTrainNumber(trainNumber) : "";
+    if (normalizedTrain) {
+      return this.db.all(
+        `SELECT o.id as "orderId", o.train_number as "trainNumber", o.coach, o.berth, o.diners, o.pnr, o.status, o.created_at as "createdAt"
+         FROM orders o
+         WHERE o.track = 'COOK' AND o.status IN ('PLACED', 'COOKING', 'READY') AND o.train_number = ?
+         ORDER BY o.created_at ASC`,
+        [normalizedTrain],
+      );
+    }
     return this.db.all(
       `SELECT o.id as "orderId", o.train_number as "trainNumber", o.coach, o.berth, o.diners, o.pnr, o.status, o.created_at as "createdAt"
        FROM orders o
-       WHERE o.track = 'COOK' AND o.status IN ('PLACED', 'COOKING')
+       WHERE o.track = 'COOK' AND o.status IN ('PLACED', 'COOKING', 'READY')
        ORDER BY o.created_at ASC`,
+    );
+  }
+
+  async listOrdersByTrain(
+    trainNumber: string,
+    limit: number = 50,
+  ): Promise<
+    Array<
+      Order & {
+        items: Array<{ itemId: string; qty: number; unitPricePaise: number; name?: string; category?: string }>;
+      }
+    >
+  > {
+    const normalizedTrain = normalizeTrainNumber(trainNumber);
+    const rows = await this.db.all<OrderRow>(
+      `SELECT * FROM orders WHERE train_number = ? ORDER BY created_at DESC LIMIT ?`,
+      [normalizedTrain, limit],
+    );
+
+    return Promise.all(
+      rows.map(async (row) => {
+        const items = await this.db.all<{
+          itemId: string;
+          qty: number;
+          unitPricePaise: number;
+          name?: string;
+          category?: string;
+        }>(
+          `SELECT oi.item_id as "itemId", oi.qty, oi.unit_price_paise as "unitPricePaise", m.name, m.category
+           FROM order_items oi
+           LEFT JOIN menu_items m ON m.id = oi.item_id
+           WHERE oi.order_id = ?`,
+          [row.id],
+        );
+        return {
+          id: row.id,
+          trainNumber: row.train_number || "12345",
+          pnr: row.pnr,
+          coach: row.coach,
+          berth: row.berth,
+          diners: row.diners,
+          track: row.track,
+          status: row.status,
+          paymentMode: row.payment_mode,
+          totalPaise: row.total_paise,
+          source: row.source,
+          verified: row.verified,
+          createdAt: row.created_at,
+          updatedAt: row.updated_at,
+          items,
+        };
+      }),
     );
   }
 }

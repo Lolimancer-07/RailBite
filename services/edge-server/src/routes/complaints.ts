@@ -1,5 +1,5 @@
 import type { FastifyPluginAsync } from "fastify";
-import { ComplaintCreateSchema } from "@railbite/shared";
+import { ComplaintCreateSchema, ComplaintStatusUpdateSchema, TrainNumberSchema } from "@railbite/shared";
 import type { ComplaintService } from "../services/complaintService.js";
 import { requireRoles } from "../auth/plugin.js";
 
@@ -28,7 +28,32 @@ export function createComplaintRoutes(complaintService: ComplaintService): Fasti
 
     fastify.get("/complaints", async (request, reply) => {
       if (!requireRoles(request, reply, ["picker", "kitchen", "admin"])) return;
+      const { trainNumber } = (request.query || {}) as { trainNumber?: string };
+      if (trainNumber !== undefined && trainNumber !== "") {
+        const parsedTrain = TrainNumberSchema.safeParse(trainNumber);
+        if (!parsedTrain.success) {
+          return reply.status(400).send({ error: parsedTrain.error.issues[0]?.message || "Invalid trainNumber" });
+        }
+        return complaintService.listActive(parsedTrain.data);
+      }
       return complaintService.listActive();
+    });
+
+    fastify.post("/complaints/:id/status", async (request, reply) => {
+      if (!requireRoles(request, reply, ["picker", "kitchen", "admin"])) return;
+      const { id } = request.params as { id: string };
+      const parsed = ComplaintStatusUpdateSchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply.status(400).send({ error: "Invalid complaint status", details: parsed.error.issues });
+      }
+      try {
+        return await complaintService.updateStatus(id, parsed.data.status);
+      } catch (err: any) {
+        if (err.message?.includes("not found")) {
+          return reply.status(404).send({ error: err.message });
+        }
+        return reply.status(400).send({ error: err.message });
+      }
     });
 
     fastify.get("/complaints/:id", async (request, reply) => {

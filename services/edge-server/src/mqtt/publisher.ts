@@ -70,4 +70,8 @@ export class MqttPublisher extends EventEmitter {
   ): Promise<void> {
     await this.publish(topics(trainNumber).complaintStatus(complaintId), status, true, 1);
   }
+
+  async publishComplaintNew(trainNumber: string, complaint: unknown): Promise<void> {
+    await this.publish(topics(trainNumber).complaintsNew, complaint, false, 1);
+  }
 }

@@ -1,14 +1,45 @@
 import React from "react";
 import type { MqttKitchenQueueItem } from "@railbite/shared";
+import type { TrainOrderRecord } from "../api.js";
 
 interface BatchViewProps {
-  orders: MqttKitchenQueueItem[];
+  cookOrders: MqttKitchenQueueItem[];
+  trainOrders: TrainOrderRecord[];
+  trainNumber: string;
 }
 
-export function BatchView({ orders }: BatchViewProps) {
-  // Group orders by coach
-  const coachMap = new Map<string, MqttKitchenQueueItem[]>();
-  for (const o of orders) {
+const ACTIVE_STATUSES = new Set([
+  "PLACED",
+  "COOKING",
+  "READY",
+  "ASSIGNED",
+  "ACCEPTED",
+  "PACKING",
+  "OUT_FOR_DELIVERY",
+]);
+
+export function BatchView({ cookOrders, trainOrders, trainNumber }: BatchViewProps) {
+  const sourceList =
+    cookOrders.length > 0
+      ? cookOrders.map((o) => ({
+          id: o.orderId,
+          coach: o.coach,
+          berth: o.berth,
+          status: o.status,
+          items: o.items.map((it) => ({ name: it.name, qty: it.qty })),
+        }))
+      : trainOrders
+          .filter((o) => ACTIVE_STATUSES.has(o.status))
+          .map((o) => ({
+            id: o.id,
+            coach: o.coach,
+            berth: o.berth,
+            status: o.status,
+            items: o.items.map((it) => ({ name: it.name || it.itemId, qty: it.qty })),
+          }));
+
+  const coachMap = new Map<string, typeof sourceList>();
+  for (const o of sourceList) {
     const list = coachMap.get(o.coach) || [];
     list.push(o);
     coachMap.set(o.coach, list);
@@ -18,9 +49,11 @@ export function BatchView({ orders }: BatchViewProps) {
 
   return (
     <div style={styles.container}>
-      <h2 style={styles.title}>COACH BATCHING OVERVIEW</h2>
+      <h2 style={styles.title}>COACH BATCHING OVERVIEW • TRAIN {trainNumber}</h2>
       <p style={styles.sub}>
-        Orders are batched by coach (max 4 trays or 90 seconds) to minimize captain walking distance through the train rake.
+        {cookOrders.length > 0
+          ? "COOK orders batched by coach (max 4 trays or 90 seconds) to minimize picker trips."
+          : "Showing active instant pantry orders grouped by coach."}
       </p>
 
       <div style={styles.grid}>
@@ -35,11 +68,10 @@ export function BatchView({ orders }: BatchViewProps) {
               <div style={styles.batchHeader}>
                 <span style={styles.coachTitle}>COACH {coach}</span>
                 <span style={styles.orderCount}>
-                  {coachOrders.length} Order(s) • {totalTrays} Tray(s)
+                  {coachOrders.length} Order(s) • {totalTrays} Item(s)
                 </span>
               </div>
 
-              {/* Progress bar towards batch limit (4 orders) */}
               <div style={styles.progressTrack}>
                 <div
                   style={{
@@ -51,7 +83,7 @@ export function BatchView({ orders }: BatchViewProps) {
 
               <div style={styles.ordersList}>
                 {coachOrders.map((ord) => (
-                  <div key={ord.orderId} style={styles.orderRow}>
+                  <div key={ord.id} style={styles.orderRow}>
                     <span style={styles.berthTag}>Berth {ord.berth}</span>
                     <span style={styles.statusTag}>{ord.status}</span>
                     <span style={styles.itemSummary}>
@@ -65,7 +97,7 @@ export function BatchView({ orders }: BatchViewProps) {
         })}
 
         {coachList.length === 0 && (
-          <div style={styles.empty}>No cook orders waiting in batch queues.</div>
+          <div style={styles.empty}>No active orders waiting in coach batches for Train {trainNumber}.</div>
         )}
       </div>
     </div>
@@ -80,14 +112,14 @@ const styles: Record<string, React.CSSProperties> = {
     color: "#ffffff",
   },
   title: {
-    fontSize: "22px",
+    fontSize: "20px",
     fontWeight: "bold",
     marginBottom: "4px",
   },
   sub: {
-    fontSize: "14px",
+    fontSize: "13px",
     color: "#94a3b8",
-    marginBottom: "24px",
+    marginBottom: "20px",
   },
   grid: {
     display: "grid",
@@ -115,6 +147,7 @@ const styles: Record<string, React.CSSProperties> = {
     fontSize: "13px",
     color: "#94a3b8",
     fontWeight: "600",
+    fontVariantNumeric: "tabular-nums",
   },
   progressTrack: {
     height: "6px",
@@ -144,6 +177,7 @@ const styles: Record<string, React.CSSProperties> = {
   berthTag: {
     fontWeight: "bold",
     color: "#f8fafc",
+    fontVariantNumeric: "tabular-nums",
   },
   statusTag: {
     backgroundColor: "#334155",
@@ -162,10 +196,10 @@ const styles: Record<string, React.CSSProperties> = {
   },
   empty: {
     color: "#64748b",
-    fontSize: "16px",
+    fontSize: "15px",
     fontStyle: "italic",
     padding: "40px",
     textAlign: "center",
+    gridColumn: "1 / -1",
   },
 };
-

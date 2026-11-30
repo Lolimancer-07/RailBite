@@ -87,6 +87,9 @@ export async function createApp(
   // Serve Kitchen Display web app if dist exists
   const kitchenDist = path.resolve(__dirname, "../../../apps/kitchen-display/dist");
   if (fs.existsSync(kitchenDist)) {
+    app.get("/kitchen", async (_request, reply) => {
+      return reply.redirect("/kitchen/");
+    });
     await app.register(fastifyStatic, {
       root: kitchenDist,
       prefix: "/kitchen/",

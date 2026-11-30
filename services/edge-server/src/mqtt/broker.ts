@@ -117,9 +117,14 @@ export function createBroker(): MqttBrokerInstance {
       return callback(new Error("Unauthorized subscribe topic for captain"), null);
     }
 
-    // Kitchen: can subscribe to kitchen/queue
+    // Kitchen: can subscribe to kitchen/queue, complaints/new, orders/new and orders/*/status
     if (clientId.startsWith("k-")) {
-      if (parsed.sub === "kitchen/queue") {
+      if (
+        parsed.sub === "kitchen/queue" ||
+        parsed.sub === "complaints/new" ||
+        parsed.sub === "orders/new" ||
+        (parsed.sub.startsWith("orders/") && parsed.sub.endsWith("/status"))
+      ) {
         return callback(null, subscription);
       }
       logger.warn({ clientId, topic }, "Unauthorized subscribe attempt by kitchen");

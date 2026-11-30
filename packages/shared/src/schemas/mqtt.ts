@@ -52,6 +52,7 @@ export type MqttOrderStatus = z.infer<typeof MqttOrderStatusSchema>;
 
 export const MqttKitchenQueueItemSchema = z.object({
   orderId: z.string().uuid(),
+  trainNumber: TrainNumberSchema.optional(),
   coach: z.string(),
   berth: z.number().int(),
   status: z.string(),

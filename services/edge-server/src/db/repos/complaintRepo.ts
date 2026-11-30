@@ -1,10 +1,13 @@
-import type { Complaint } from "@railbite/shared";
+import { normalizeTrainNumber, type Complaint } from "@railbite/shared";
 import { toDb, type Db } from "../db.js";
 import type Database from "better-sqlite3";
 
 export interface ComplaintRow {
   id: string;
   order_id: string;
+  train_number?: string | null;
+  coach?: string | null;
+  berth?: number | null;
   tier: 1 | 2;
   type: string;
   text: string | null;
@@ -20,6 +23,9 @@ function mapComplaint(row: ComplaintRow): Complaint {
   return {
     id: row.id,
     orderId: row.order_id,
+    trainNumber: row.train_number || undefined,
+    coach: row.coach || undefined,
+    berth: row.berth ?? undefined,
     tier: row.tier,
     type: row.type as any,
     text: row.text || undefined,
@@ -84,7 +90,13 @@ export class ComplaintRepo {
   }
 
   async findById(id: string): Promise<Complaint | null> {
-    const row = await this.db.get<ComplaintRow>("SELECT * FROM complaints WHERE id = ?", [id]);
+    const row = await this.db.get<ComplaintRow>(
+      `SELECT c.*, o.train_number, o.coach, o.berth
+       FROM complaints c
+       LEFT JOIN orders o ON o.id = c.order_id
+       WHERE c.id = ?`,
+      [id],
+    );
     return row ? mapComplaint(row) : null;
   }
 
@@ -95,10 +107,24 @@ export class ComplaintRepo {
     await this.db.run("UPDATE complaints SET status = ? WHERE id = ?", [status, id]);
   }
 
-  async listActive(): Promise<Complaint[]> {
-    const rows = await this.db.all<ComplaintRow>(
-      "SELECT * FROM complaints WHERE status != 'RESOLVED' ORDER BY created_at ASC",
-    );
+  async listActive(trainNumber?: string): Promise<Complaint[]> {
+    const normalizedTrain = trainNumber ? normalizeTrainNumber(trainNumber) : "";
+    const rows = normalizedTrain
+      ? await this.db.all<ComplaintRow>(
+          `SELECT c.*, o.train_number, o.coach, o.berth
+           FROM complaints c
+           JOIN orders o ON o.id = c.order_id
+           WHERE c.status != 'RESOLVED' AND o.train_number = ?
+           ORDER BY c.created_at ASC`,
+          [normalizedTrain],
+        )
+      : await this.db.all<ComplaintRow>(
+          `SELECT c.*, o.train_number, o.coach, o.berth
+           FROM complaints c
+           LEFT JOIN orders o ON o.id = c.order_id
+           WHERE c.status != 'RESOLVED'
+           ORDER BY c.created_at ASC`,
+        );
     return rows.map(mapComplaint);
   }
 }
